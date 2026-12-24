@@ -1,10 +1,9 @@
 diff --git a/server/lib/moodlelib.php b/server/lib/moodlelib.php
-index e6b11547862..d3e559faa54 100644
 --- a/server/lib/moodlelib.php
 +++ b/server/lib/moodlelib.php
-@@ -6151,11 +6164,13 @@ function generate_email_messageid($localpart = null) {
+@@ -6381,11 +6381,13 @@
   * @param array $attachment_list Array of attachments when attaching multiple attachments. Name should be used as the key.
-  * @param int $wordwrapwidth custom word wrap width, default 79
+  * @param int $wordwrapwidth deprecated and unused since Totara 21
   * @param bool $override_fullname_display If true then the name will be firstname followed by lastname rather than adhering to fullnamedisplay.
 + * @param bool $queueapproved Used by local_maillog for sending queued emails.
   *
@@ -15,76 +14,98 @@ index e6b11547862..d3e559faa54 100644
 +    $usetrueaddress = true, $replyto = '', $replytoname = '', $wordwrapwidth = 79, $attachment_list = [], $override_fullname_display = false,
 +    $queueapproved = false
  ) {
- 
+
      global $CFG, $PAGE, $SITE, $DB;
-@@ -6208,6 +6208,7 @@ function email_to_user($user, $from, $subject, $messagetext, $messagehtml = '',
- 
+@@ -6438,6 +6440,7 @@
+
      if (!empty($user->deleted)) {
          debugging('Can not send email to deleted user: '.$user->id, DEBUG_DEVELOPER);
 +        \local_maillog\helper::log_mail(false, 'User is deleted', $user, $from, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display);  // mail_log patch.
          return false;
      }
- 
-@@ -6221,6 +6222,7 @@ function email_to_user($user, $from, $subject, $messagetext, $messagehtml = '',
+
+@@ -6451,6 +6454,7 @@
      if (!empty($CFG->noemailever)) {
          // Hidden setting for development sites, set in config.php if needed.
          debugging('Not sending email due to $CFG->noemailever config setting', DEBUG_NORMAL);
 +        \local_maillog\helper::log_mail(false, 'noemailever config set', $user, $from, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display);  // mail_log patch.
          return true;
      }
- 
-@@ -6233,6 +6235,7 @@ function email_to_user($user, $from, $subject, $messagetext, $messagehtml = '',
+
+@@ -6463,6 +6467,7 @@
      // Skip mail to suspended users.
      if ((isset($user->auth) && $user->auth=='nologin') or (isset($user->suspended) && $user->suspended)) {
          // Totara: this does not work properly without the hack above because devs keep forgetting to add these fields.
 +        \local_maillog\helper::log_mail(false, 'Suspended user', $user, $from, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display);  // mail_log patch.
          return true;
      }
- 
-@@ -6246,11 +6249,13 @@ function email_to_user($user, $from, $subject, $messagetext, $messagehtml = '',
+
+@@ -6476,11 +6481,13 @@
      if (!validate_email($user->email)) {
          // We can not send emails to invalid addresses - it might create security issue or confuse the mailer.
          debugging("email_to_user: User $user->id (".fullname($user).") email ($user->email) is invalid! Not sending.");
 +        \local_maillog\helper::log_mail(false, 'Invalid email', $user, $from, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display);  // mail_log patch.
          return false;
      }
- 
+
      if (over_bounce_threshold($user)) {
          debugging("email_to_user: User $user->id (".fullname($user).") is over bounce threshold! Not sending.");
 +        \local_maillog\helper::log_mail(false, 'Over bounce threshold', $user, $from, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display);  // mail_log patch.
          return false;
      }
- 
-@@ -6258,9 +6263,16 @@ function email_to_user($user, $from, $subject, $messagetext, $messagehtml = '',
+
+@@ -6488,7 +6495,14 @@
      // For More information, see {@link http://tools.ietf.org/html/rfc2606#section-2}.
      if (substr($user->email, -8) == '.invalid') {
          debugging("email_to_user: User $user->id (".fullname($user).") email domain ($user->email) is invalid! Not sending.");
 +        \local_maillog\helper::log_mail(false, 'Invalid domain for email', $user, $from, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display);  // mail_log patch.
          return true; // This is not an error.
-     }
- 
-+    if (get_config('local_maillog', 'queuemails') && !$queueapproved) {
-+        // Queue email for sending later and return
-+        \local_maillog\helper::log_mail(true, 'Email queued', $user, $from, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display, LOCAL_MAILLOG_STATUS_QUEUED);  // mail_log patch.
-+        return true;
 +    }
 +
-     $mail = get_mailer();
- 
-     if (!empty($mail->SMTPDebug)) {
-@@ -6544,6 +6556,7 @@ function email_to_user($user, $from, $subject, $messagetext, $messagehtml = '',
-         if (!empty($mail->SMTPDebug)) {
-             echo '</pre>';
++    if (get_config('local_maillog', 'queuemails') && !$queueapproved) {
++        // Queue email before selecting either mailer implementation.
++        \local_maillog\helper::log_mail(true, 'Email queued', $user, $from, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display, LOCAL_MAILLOG_STATUS_QUEUED); // mail_log patch.
++        return true;
+     }
+
+     if (!empty($CFG->revert_TL_47193_until_t21)) {
+@@ -6782,6 +6796,7 @@
+             if (!empty($mail->SMTPDebug)) {
+                 echo '</pre>';
+             }
++            \local_maillog\helper::log_mail(true, '', $user, $mail->From, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display); // mail_log patch.
+             return true;
+         } else {
+             // Trigger event for failing to send email.
+@@ -6802,6 +6817,7 @@
+             if (!empty($mail->SMTPDebug)) {
+                 echo '</pre>';
+             }
++            \local_maillog\helper::log_mail(false, '', $user, $mail->From, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display); // mail_log patch.
+             return false;
          }
-+        \local_maillog\helper::log_mail(true, '', $user, $mail->From, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display); // mail_log patch.
-         return true;
-     } else {
-         // Trigger event for failing to send email.
-@@ -6564,6 +6577,7 @@ function email_to_user($user, $from, $subject, $messagetext, $messagehtml = '',
-         if (!empty($mail->SMTPDebug)) {
-             echo '</pre>';
-         }
-+        \local_maillog\helper::log_mail(false, '', $user, $mail->From, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display); // mail_log patch.
+     }
+@@ -7063,6 +7079,7 @@
+
+     if ($hook->is_cancelled()) {
+         debugging("Email to user ID {$user->id} cancelled by hook: " . implode(', ', $hook->get_cancellation_reasons()), DEBUG_DEVELOPER);
++        \local_maillog\helper::log_mail(false, implode(', ', $hook->get_cancellation_reasons()), $user, $mail->from->email, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display); // mail_log patch.
          return false;
      }
+
+@@ -7088,6 +7105,7 @@
+             echo '</pre>';
+             debugging('Error: lib/moodlelib.php email_to_user(): ' . $e->getMessage(), DEBUG_DEVELOPER);
+         }
++        \local_maillog\helper::log_mail(false, $e->getMessage(), $user, $mail->from->email, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display); // mail_log patch.
+         return false;
+     }
+
+@@ -7096,6 +7114,7 @@
+     if (!empty($CFG->debugsmtp)) {
+         echo '</pre>';
+     }
++    \local_maillog\helper::log_mail(true, '', $user, $mail->from->email, $subject, $messagetext, $messagehtml, $attachment, $attachname, $usetrueaddress, $replyto, $replytoname, $wordwrapwidth, $attachment_list, $override_fullname_display); // mail_log patch.
+     return true;
+
  }
